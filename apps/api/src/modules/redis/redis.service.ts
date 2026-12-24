@@ -28,16 +28,45 @@ export class RedisService implements OnModuleDestroy {
   }
 
   async incrementWithinWindow(key: string, windowSeconds: number): Promise<number | null> {
+    return this.incrementByWithinWindow(key, 1, windowSeconds);
+  }
+
+  async incrementByWithinWindow(key: string, amount: number, windowSeconds: number): Promise<number | null> {
     try {
       if (this.client.status === "wait") {
         await this.client.connect();
       }
-      const count = await this.client.incr(key);
-      if (count === 1) await this.client.expire(key, windowSeconds);
+      const count = await this.client.incrby(key, amount);
+      if (count === amount) await this.client.expire(key, windowSeconds);
       return count;
     } catch (error) {
       console.error("Redis rate limit failed", { error });
       return null;
+    }
+  }
+
+  async getValue(key: string): Promise<string | null> {
+    try {
+      if (this.client.status === "wait") {
+        await this.client.connect();
+      }
+      return await this.client.get(key);
+    } catch (error) {
+      console.error("Redis read failed", { error });
+      return null;
+    }
+  }
+
+  async setWithinWindow(key: string, value: string, windowSeconds: number): Promise<boolean> {
+    try {
+      if (this.client.status === "wait") {
+        await this.client.connect();
+      }
+      await this.client.set(key, value, "EX", windowSeconds);
+      return true;
+    } catch (error) {
+      console.error("Redis write failed", { error });
+      return false;
     }
   }
 

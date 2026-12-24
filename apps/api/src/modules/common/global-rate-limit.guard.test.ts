@@ -12,23 +12,23 @@ function createContext(path: string, ip = "1.2.3.4"): ExecutionContext {
 }
 
 describe("GlobalRateLimitGuard", () => {
-  it("skips health checks", () => {
+  it("skips health checks", async () => {
     const guard = new GlobalRateLimitGuard();
-    expect(guard.canActivate(createContext("/api/health"))).toBe(true);
+    await expect(guard.canActivate(createContext("/api/health"))).resolves.toBe(true);
   });
 
-  it("skips public read endpoints", () => {
+  it("skips public read endpoints", async () => {
     const guard = new GlobalRateLimitGuard();
-    expect(guard.canActivate(createContext("/api/feed?tab=for_you"))).toBe(true);
-    expect(guard.canActivate(createContext("/api/trending"))).toBe(true);
+    await expect(guard.canActivate(createContext("/api/feed?tab=for_you"))).resolves.toBe(true);
+    await expect(guard.canActivate(createContext("/api/trending"))).resolves.toBe(true);
   });
 
-  it("rate limits repeated requests", () => {
+  it("rate limits repeated requests", async () => {
     const guard = new GlobalRateLimitGuard();
     const ctx = createContext("/api/ai/search", "9.9.9.9");
     for (let i = 0; i < 180; i += 1) {
-      guard.canActivate(ctx);
+      await guard.canActivate(ctx);
     }
-    expect(() => guard.canActivate(ctx)).toThrow(AppHttpException);
+    await expect(guard.canActivate(ctx)).rejects.toThrow(AppHttpException);
   });
 });
