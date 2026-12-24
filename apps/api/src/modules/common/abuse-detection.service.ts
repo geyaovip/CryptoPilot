@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import type { Request } from "express";
 import { RedisService } from "../redis/redis.service";
+import { CloudflareBlockService } from "./cloudflare-block.service";
 
 const SCORE_WINDOW_SECONDS = 15 * 60;
 const BLOCK_SECONDS = 15 * 60;
@@ -49,7 +50,10 @@ export type AbuseDecision = {
 export class AbuseDetectionService {
   private readonly localStates = new Map<string, LocalState>();
 
-  constructor(@Optional() @Inject(RedisService) private readonly redis?: RedisService) {}
+  constructor(
+    @Optional() @Inject(RedisService) private readonly redis?: RedisService,
+    @Optional() @Inject(CloudflareBlockService) private readonly cloudflareBlock?: CloudflareBlockService
+  ) {}
 
   async inspect(request: Request): Promise<AbuseDecision> {
     const ip = clientIp(request);
@@ -74,6 +78,7 @@ export class AbuseDetectionService {
       const blockedUntil = now + BLOCK_SECONDS * 1000;
       this.remember(ipKey, { score, resetAt: now + SCORE_WINDOW_SECONDS * 1000, blockedUntil });
       await this.redis?.setWithinWindow(blockKey, "1", BLOCK_SECONDS);
+      void this.cloudflareBlock?.syncHighConfidenceIp(ip, score, signals);
       console.warn("Abuse detection blocked request source", { ip, path: path.slice(0, 256), signals, score });
       return this.blockedDecision(score, BLOCK_SECONDS);
     }

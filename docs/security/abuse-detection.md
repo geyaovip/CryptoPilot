@@ -19,8 +19,8 @@
 - 生产环境 Redis 失败时，自动判定模块保持放行，避免误伤全站。登录接口仍然按独立策略在 Redis 不可用时拒绝请求。
 - 触发封锁时只记录服务端告警，不向请求方返回评分、规则或内部信息。
 
-## 后续扩展
+## 同步配置与后续扩展
 
 - 将封锁事件接入 Admin 日志中心和告警渠道。
-- 将高置信度 IP 推送到 Cloudflare API 阻止规则，加入人工复核和撤销窗口。
+- 将高置信度 IP 推送到 Cloudflare IP Access Rules，默认 15 分钟后自动撤销，并支持 `CLOUDFLARE_AUTO_BLOCK_ALLOWLIST`。服务只在配置 `CLOUDFLARE_AUTO_BLOCK=true`、所选区域或账号 ID 和具备 Account Firewall Access Rules 写权限的 API Token 后启用。账号范围规则会作用于该 Cloudflare 账号下的全部站点，生产环境应优先使用单独账号或明确接受这个范围。
 - 结合账号、设备、IP 段和请求序列做多维评分，避免仅依赖单个 User-Agent。

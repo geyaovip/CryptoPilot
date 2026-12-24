@@ -70,6 +70,19 @@ export class RedisService implements OnModuleDestroy {
     }
   }
 
+  async setIfAbsentWithinWindow(key: string, value: string, windowSeconds: number): Promise<boolean | null> {
+    try {
+      if (this.client.status === "wait") {
+        await this.client.connect();
+      }
+      const result = await this.client.set(key, value, "EX", windowSeconds, "NX");
+      return result === "OK";
+    } catch (error) {
+      console.error("Redis conditional write failed", { error });
+      return null;
+    }
+  }
+
   async onModuleDestroy(): Promise<void> {
     this.client.disconnect();
   }
