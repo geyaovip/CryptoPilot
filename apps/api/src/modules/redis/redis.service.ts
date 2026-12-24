@@ -27,6 +27,20 @@ export class RedisService implements OnModuleDestroy {
     }
   }
 
+  async incrementWithinWindow(key: string, windowSeconds: number): Promise<number | null> {
+    try {
+      if (this.client.status === "wait") {
+        await this.client.connect();
+      }
+      const count = await this.client.incr(key);
+      if (count === 1) await this.client.expire(key, windowSeconds);
+      return count;
+    } catch (error) {
+      console.error("Redis rate limit failed", { error });
+      return null;
+    }
+  }
+
   async onModuleDestroy(): Promise<void> {
     this.client.disconnect();
   }

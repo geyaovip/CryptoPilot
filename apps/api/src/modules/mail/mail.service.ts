@@ -48,7 +48,12 @@ export class MailService {
 
     if (!response.ok) {
       const payload = (await response.json().catch(() => ({}))) as ResendEmailResponse;
-      throw new ServiceUnavailableException(payload.message ?? "登录邮件发送失败，请稍后再试");
+      console.error("Magic link email provider rejected the request", {
+        status: response.status,
+        provider: payload.name ?? "unknown",
+        message: payload.message ?? "unknown"
+      });
+      throw new ServiceUnavailableException("登录邮件发送失败，请稍后再试");
     }
   }
 

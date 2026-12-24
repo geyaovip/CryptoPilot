@@ -8,6 +8,7 @@ import { getApiUrl } from "../../lib/api-url";
 import { CryptoPilotMark } from "../_components/cryptopilot-mark";
 
 const betaDevLogin = process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_BETA_DEV_LOGIN === "true";
+type CaptchaChallenge = { token: string; question: string };
 
 export function AdminLoginForm() {
   const router = useRouter();
@@ -17,7 +18,26 @@ export function AdminLoginForm() {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [magicLinkUrl, setMagicLinkUrl] = useState<string | null>(null);
+  const [captcha, setCaptcha] = useState<CaptchaChallenge | null>(null);
+  const [captchaAnswer, setCaptchaAnswer] = useState("");
   const [loading, setLoading] = useState(false);
+
+  async function refreshCaptcha() {
+    try {
+      const response = await fetch(`${getApiUrl()}/api/auth/magic-link-challenge`, { cache: "no-store" });
+      const body = (await response.json()) as { data?: CaptchaChallenge };
+      if (response.ok && body.data) {
+        setCaptcha(body.data);
+        setCaptchaAnswer("");
+      }
+    } catch {
+      setCaptcha(null);
+    }
+  }
+
+  useEffect(() => {
+    void refreshCaptcha();
+  }, []);
 
   async function finishLogin(accessToken: string) {
     const sessionResponse = await fetch("/admin/auth/session", {
@@ -64,6 +84,10 @@ export function AdminLoginForm() {
       setError("请输入管理员邮箱");
       return;
     }
+    if (!captcha || !captchaAnswer.trim()) {
+      setError("请先完成验证码");
+      return;
+    }
     setLoading(true);
     setError(null);
     setInfo("正在发送登录邮件...");
@@ -73,7 +97,12 @@ export function AdminLoginForm() {
       const response = await fetch(`${apiUrl}/api/auth/magic-link`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: normalizedEmail, redirect_path: "/admin/login" })
+        body: JSON.stringify({
+          email: normalizedEmail,
+          redirect_path: "/admin/login",
+          captcha_token: captcha.token,
+          captcha_answer: captchaAnswer.trim()
+        })
       });
       const body = (await response.json()) as {
         data?: { message?: string; magic_link_url?: string };
@@ -87,6 +116,7 @@ export function AdminLoginForm() {
       setError(err instanceof Error ? err.message : "发送失败");
     } finally {
       setLoading(false);
+      void refreshCaptcha();
     }
   }
 
@@ -133,6 +163,26 @@ export function AdminLoginForm() {
           setInfo(null);
         }}
       />
+      <div className="mt-3 flex items-center gap-2">
+        <span className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm text-slate-500">
+          验证码：{captcha?.question ?? "加载中..."}
+        </span>
+        <input
+          aria-label="验证码答案"
+          className="h-11 w-20 rounded-xl border border-slate-200 px-2 text-center text-sm"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          placeholder="答案"
+          value={captchaAnswer}
+          onChange={(event) => {
+            setCaptchaAnswer(event.target.value.replace(/[^0-9]/g, ""));
+            setError(null);
+          }}
+        />
+        <button className="text-xs text-slate-500 underline" type="button" onClick={() => void refreshCaptcha()}>
+          换题
+        </button>
+      </div>
       {error ? <p className="mt-2 text-sm text-red-600">{error}</p> : null}
       {info ? <p className="mt-2 text-sm text-emerald-700">{info}</p> : null}
       {magicLinkUrl ? (

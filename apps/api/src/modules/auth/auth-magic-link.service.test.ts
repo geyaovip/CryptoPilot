@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { AuthService } from "./auth.service";
+import { createCaptchaChallenge } from "./captcha.util";
 import { hashMagicLinkToken } from "./magic-link.util";
 
 describe("AuthService magic link", () => {
@@ -53,13 +54,19 @@ describe("AuthService magic link", () => {
         if (key === "ADMIN_APP_URL") return "https://admin.cryptopilot.chat";
         if (key === "MAGIC_LINK_EXPOSE") return "true";
         if (key === "NODE_ENV") return "production";
+        if (key === "AUTH_SECRET") return "test-secret-at-least-16";
         return undefined;
       }
     };
-    const service = new AuthService(prisma as never, config as never, mailService as never);
+    const redis = { incrementWithinWindow: vi.fn().mockResolvedValue(1) };
+    const challenge = createCaptchaChallenge("test-secret-at-least-16");
+    const answer = challenge.question.match(/^(\d+) \+ (\d+) = \?$/);
+    const service = new AuthService(prisma as never, config as never, mailService as never, redis as never);
     const result = await service.requestMagicLink({
       email: "admin@cryptopilot.local",
-      redirect_path: "/admin/login"
+      redirect_path: "/admin/login",
+      captcha_token: challenge.token,
+      captcha_answer: String(Number(answer?.[1]) + Number(answer?.[2]))
     });
     expect(result.magic_link_url).toContain("https://admin.cryptopilot.chat/admin/login?token=");
     expect(mailService.sendMagicLink).toHaveBeenCalledWith(

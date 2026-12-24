@@ -1,8 +1,10 @@
-import { Inject, Injectable, UnauthorizedException } from "@nestjs/common";
+import { HttpException, HttpStatus, Inject, Injectable, Optional, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { MailService } from "../mail/mail.service";
+import { RedisService } from "../redis/redis.service";
+import { createCaptchaChallenge, verifyCaptchaChallenge } from "./captcha.util";
 import { signAuthToken, verifyAuthToken } from "./auth-token.util";
 import { createMagicLinkRawToken, hashMagicLinkToken } from "./magic-link.util";
 import { MagicLinkDto } from "./dto/magic-link.dto";
@@ -10,13 +12,18 @@ import { MagicLinkDto } from "./dto/magic-link.dto";
 const MAGIC_LINK_TTL_MS = 15 * 60 * 1000;
 const SHORT_UID_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const SHORT_UID_LENGTH = 8;
+const MAGIC_LINK_RATE_WINDOW_SECONDS = 15 * 60;
+const MAGIC_LINK_IP_LIMIT = 5;
+const MAGIC_LINK_EMAIL_LIMIT = 3;
+const LOCAL_RATE_BUCKETS = new Map<string, { count: number; resetAt: number }>();
 
 @Injectable()
 export class AuthService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(ConfigService) private readonly config: ConfigService,
-    @Inject(MailService) private readonly mailService: MailService
+    @Inject(MailService) private readonly mailService: MailService,
+    @Optional() @Inject(RedisService) private readonly redis?: RedisService
   ) {}
 
   async getCurrentUser(authorization?: string, legacyUserId?: string) {
@@ -41,8 +48,19 @@ export class AuthService {
     return this.issueSession(user);
   }
 
-  async requestMagicLink(dto: MagicLinkDto) {
+  createMagicLinkChallenge() {
+    return createCaptchaChallenge(this.captchaSecret());
+  }
+
+  async requestMagicLink(dto: MagicLinkDto, ip = "unknown") {
     const email = dto.email.trim().toLowerCase();
+    this.verifyCaptcha(dto);
+    await this.enforceMagicLinkRateLimit(email, ip);
+
+    const existingUser = await this.findUser(email);
+    if (!existingUser && !this.isBetaSignupAllowed(email)) {
+      return { message: "如果该邮箱已注册，登录链接会发送到邮箱。" };
+    }
     await this.findOrCreateUser(email);
 
     const raw = createMagicLinkRawToken();
@@ -104,6 +122,50 @@ export class AuthService {
 
     user = await this.createUserWithShortUid(normalized);
     return user;
+  }
+
+  private async findUser(email: string) {
+    return this.prisma.user.findFirst({
+      where: { email: email.trim().toLowerCase(), deletedAt: null, disabledAt: null }
+    });
+  }
+
+  private verifyCaptcha(dto: MagicLinkDto) {
+    if (this.config.get<string>("NODE_ENV") !== "production") return;
+    if (!dto.captcha_token || !dto.captcha_answer || !verifyCaptchaChallenge(dto.captcha_token, dto.captcha_answer, this.captchaSecret())) {
+      throw new UnauthorizedException("验证码无效或已过期");
+    }
+  }
+
+  private async enforceMagicLinkRateLimit(email: string, ip: string) {
+    await this.consumeRateLimit(`auth:magic-link:ip:${ip}`, MAGIC_LINK_IP_LIMIT);
+    await this.consumeRateLimit(`auth:magic-link:email:${email}`, MAGIC_LINK_EMAIL_LIMIT);
+  }
+
+  private async consumeRateLimit(key: string, limit: number) {
+    const redisCount = await this.redis?.incrementWithinWindow(key, MAGIC_LINK_RATE_WINDOW_SECONDS);
+    if (redisCount !== undefined && redisCount !== null) {
+      if (redisCount > limit) throw new HttpException("登录请求过于频繁，请 15 分钟后再试", HttpStatus.TOO_MANY_REQUESTS);
+      return;
+    }
+
+    if (this.config.get<string>("NODE_ENV") === "production") {
+      throw new ServiceUnavailableException("登录服务暂时不可用，请稍后再试");
+    }
+
+    const now = Date.now();
+    const bucket = LOCAL_RATE_BUCKETS.get(key) ?? { count: 0, resetAt: now + MAGIC_LINK_RATE_WINDOW_SECONDS * 1000 };
+    if (now >= bucket.resetAt) {
+      bucket.count = 0;
+      bucket.resetAt = now + MAGIC_LINK_RATE_WINDOW_SECONDS * 1000;
+    }
+    bucket.count += 1;
+    LOCAL_RATE_BUCKETS.set(key, bucket);
+    if (bucket.count > limit) throw new HttpException("登录请求过于频繁，请 15 分钟后再试", HttpStatus.TOO_MANY_REQUESTS);
+  }
+
+  private captchaSecret() {
+    return this.config.get<string>("AUTH_SECRET") ?? "cryptopilot-local-captcha-secret";
   }
 
   private isBetaSignupAllowed(email: string): boolean {
