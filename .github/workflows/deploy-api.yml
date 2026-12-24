@@ -268,6 +268,8 @@ jobs:
       - name: Verify API health
         env:
           API_HEALTH_URL: ${{ secrets.API_HEALTH_URL }}
+          API_DEPLOY_HOST: ${{ secrets.API_DEPLOY_HOST }}
+          API_DEPLOY_USER: ${{ secrets.API_DEPLOY_USER }}
         run: |
           set -euo pipefail
 
@@ -288,6 +290,16 @@ jobs:
                 exit 0
               fi
             done
+
+            # Cloudflare may challenge GitHub runner IPs even while the origin is healthy.
+            # Verify the same service locally over the already-authenticated SSH channel.
+            if [ -n "${DEPLOY_SSH:-}" ] && [ -n "$API_DEPLOY_HOST" ] && [ -n "$API_DEPLOY_USER" ]; then
+              echo "Health check attempt ${attempt}: origin localhost"
+              if "$DEPLOY_SSH" "$API_DEPLOY_USER@$API_DEPLOY_HOST" \
+                "curl -fsS --max-time 10 http://127.0.0.1:3002/api/health"; then
+                exit 0
+              fi
+            fi
 
             sleep 5
           done
